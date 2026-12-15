@@ -1,9 +1,11 @@
 import json
 import sys
+from pathlib import Path
 
 ROMI_FILE = "/boot/romi.json"   # used when running on a Romi robot
 FRC_FILE = "/boot/frc.json"     # Some camera settings incuding laser power
-NN_FILE = "/boot/nn.json"       # NN config file
+# NN config file: lives in the repo next to the blob, so it works no matter which folder MonsterVision is started from
+NN_FILE = str(Path(__file__).resolve().parent / "models" / "best.json")
 MV_FILE = "/boot/mv.json"       # MonsterVision Configuration file
 
 

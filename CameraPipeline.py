@@ -5,6 +5,7 @@ import time
 import cv2
 import depthai as dai
 import ConfigManager as cm
+from HostYoloDecoder import HostYoloDecoder
 
 scaleFactor = 1     # Scale factor for the image to reduce processing time
 
@@ -59,6 +60,12 @@ class CameraPipeline:
         self.depthFrameColor = None
         self.cameraIntrinsics = None
         self.calibData = None
+
+        # Host-side decoding (NN_family "YOLO_RAW"): the OAK runs the blob, the Pi decodes it
+        self.hostDecoder = None
+        self.nnColorOrder = dai.ColorCameraProperties.ColorOrder.BGR
+        self.ispSize = None
+        self.newRawNN = None
 
         return
     
@@ -124,6 +131,8 @@ class CameraPipeline:
         elif family == 'YOLO':
             if self.hasDepth: detectionNodeType = dai.node.YoloSpatialDetectionNetwork
             else: detectionNodeType = dai.node.YoloDetectionNetwork
+        elif family == 'YOLO_RAW':
+            detectionNodeType = dai.node.NeuralNetwork      # decoded on the host, see HostYoloDecoder.py
         else:
             raise Exception(f'Unknown NN_family: {family}')
 
@@ -133,6 +142,26 @@ class CameraPipeline:
             self.bbfraction = self.bbfraction			# No change from default
 
 
+
+        # Plain Ultralytics export (one [1, 4+classes, N] output): run it on the OAK, decode on the host
+
+        if family == 'YOLO_RAW':
+            meta = nnConfig['NN_specific_metadata']
+            nn = self.pipeline.create(dai.node.NeuralNetwork)
+            nn.setBlobPath(nnBlobPath)
+            nn.setNumInferenceThreads(2)
+            nn.input.setBlocking(False)
+            nn.input.setQueueSize(1)
+
+            # Ultralytics models are trained on RGB. Use "BGR" only if the blob was compiled with --reverse_input_channels
+            if nnConfig.get('color_order', 'RGB').upper() == 'RGB':
+                self.nnColorOrder = dai.ColorCameraProperties.ColorOrder.RGB
+
+            self.hostDecoder = HostYoloDecoder(self.inputSize, meta['classes'],
+                                               meta.get('confidence_threshold', 0.5),
+                                               meta.get('iou_threshold', 0.5),
+                                               self.bbfraction)
+            return nn
 
         # Create the spatial detection network node - either MobileNet or YOLO (from above)
 
@@ -202,7 +231,7 @@ class CameraPipeline:
         self.camRgb.setResolution(self.rgbResolution)
         # self.camRgb.setPreviewSize(self.inputSize[0], self.inputSize[1]) # Added 1/28/25 because it threw an error (this affects nn input size? why?) (original 640, 640)
         self.camRgb.setInterleaved(False)
-        self.camRgb.setColorOrder(dai.ColorCameraProperties.ColorOrder.BGR)
+        self.camRgb.setColorOrder(self.nnColorOrder)   # Only affects the NN preview; the displayed frame comes from isp
         self.camRgb.setFps(cm.mvConfig.CAMERA_FPS)
         self.camRgb.setIspScale(self.ispScale[0], self.ispScale[1])
 
@@ -240,7 +269,14 @@ class CameraPipeline:
             sizeForIntrinsic = self.camRgb.getIspSize()
 
 
-            if spatialDetectionNetwork is not None:
+            if spatialDetectionNetwork is not None and self.hostDecoder is not None:
+                # Host decoding: NN gets the preview, depth goes straight to the host
+                self.camRgb.preview.link(spatialDetectionNetwork.input)
+                self.camRgb.isp.link(self.xoutRgb.input)
+                spatialDetectionNetwork.out.link(self.xoutNN.input)
+                self.stereo.depth.link(self.xoutDepth.input)
+
+            elif spatialDetectionNetwork is not None:
                 self.camRgb.preview.link(spatialDetectionNetwork.input) # Why preview???
                 self.camRgb.isp.link(self.xoutRgb.input)
 
@@ -277,6 +313,7 @@ class CameraPipeline:
         self.device = dai.Device(self.pipeline, self.devInfo)
 
         self.cameraIntrinsics = self.device.readCalibration().getCameraIntrinsics(dai.CameraBoardSocket.CAM_A, sizeForIntrinsic[0], sizeForIntrinsic[1])
+        self.ispSize = sizeForIntrinsic
         
         return
     
@@ -354,8 +391,18 @@ class CameraPipeline:
                         self.frame = q.get().getCvFrame()
                         #print("RGB:", self.frame.shape)
                     case "detectionNN":
-                        self.detections = q.get().detections
-        
+                        if self.hostDecoder is not None:
+                            self.newRawNN = q.get()          # Decoded below, once the depth frame is updated
+                        else:
+                            self.detections = q.get().detections
+
+        if self.newRawNN is not None:
+            dets = self.hostDecoder.decode(self.newRawNN)
+            if self.hasDepth:
+                self.hostDecoder.addSpatial(dets, self.depthFrame, self.ispSize, self.cameraIntrinsics)
+            self.detections = dets
+            self.newRawNN = None
+
         if anyChanges:
             now = time.time_ns() / 1.0e9
             self.fps = int(1/(now - self.lastFrameTime))

@@ -6,3 +6,4 @@ NT.py
 changes.zip
 networktables.json
 *.bak
+.DS_Store
