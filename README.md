@@ -15,13 +15,15 @@ This should run on RPI5. No testing done on RPI4 yet
 1. Insert SD card into Pi and plug into an Aux port in your radio on the robot (make sure you turn the robot on and give the pi power)
 1. May need to wait 2-5 minutes for pi to boot for the first time
 1. ssh into the Raspberry Pi with `ssh pi@wpilibpi.local` (if you get a "man-in-the-middle error, run `ssh-keygen -R wpilibpi.local -f <your known_hosts file path>`)
+1. Download MV5 as a .zip from here: https://github.com/Lakemonsters2635/MonsterVision5/archive/refs/heads/main.zip
 2. Navigate to [wpilibpi.local](http://wpilibpi.local) and click "Writable" at the top of the page
-1. Navigate to the "Application" tab on wpilibpi.local and click "choose file" then select your MonsterVision5.tar.gz file and click "Upload" (Do not check extract)
+1. Navigate to the "Application" tab on wpilibpi.local and click "choose file" then select your MonsterVision5.zip file and click "Upload" (Do not check extract)
 1. In the ssh run these commands (if MV5 is already on there then remove it before proceeding):
 ```shell
-tar -xzf MonsterVision5.tar.gz
-rm MonsterVision5.tar.gz
+unzip MonsterVision5-main.zip -d MonsterVision5
+rm MonsterVision5-main.zip
 cd MonsterVision5
+
 dos2unix *
 sudo sh resize.sh
 sudo sh setup.sh <TEAM NUMBER>

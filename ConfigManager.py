@@ -129,7 +129,7 @@ class MVConfig(ConfigManager):
     __PREVIEW_HEIGHT = ComputedValue(200)
     __DS_SCALE = ComputedValue(0.5)
     __cameras = ComputedValue([])
-    __showPreview = ComputedValue(False)
+    __showPreview = ComputedValue(True)
 
 
     __table = [
